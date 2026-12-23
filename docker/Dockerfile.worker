@@ -1,0 +1,23 @@
+FROM python:3.13-slim
+
+WORKDIR /srv
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Pre-bake the local embedding model into the image at build time. If this
+# runs at startup instead, it needs a one-time download from huggingface.co
+# -- fine on an open connection, but a real failure point behind restricted
+# egress (the exact issue hit in this project's own sandbox: direct access
+# to huggingface.co was blocked, confirmed while building this). Baking it
+# in means the container never needs that network path at runtime.
+# Skip this layer (or override EMBEDDING_BACKEND=openai) if you don't plan
+# to use the local embedding backend.
+RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2')"
+
+COPY app/ app/
+COPY worker/ worker/
+
+ENV PYTHONUNBUFFERED=1
+
+CMD ["celery", "-A", "worker.celery_app", "worker", "--loglevel=info", "--concurrency=2"]
